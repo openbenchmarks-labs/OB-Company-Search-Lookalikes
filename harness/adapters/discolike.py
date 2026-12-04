@@ -21,6 +21,8 @@ def build_request(ctx: dict[str, Any]) -> None:
     vars = ctx["vars"]
     seed = ctx["seed"]
     query = (seed.query or "").strip() or None
+    if not query and not seed.seed_domain:
+        raise SkipConfig("Discover needs a domain or a query; this seed has neither")
     if config.get("auto_icp_text") and (query or not seed.seed_domain):
         raise SkipConfig("auto_icp_text only applies to domain-only seeds")
     vars["max_records"] = int(ctx["k"] * float(config.get("over_fetch") or 1))

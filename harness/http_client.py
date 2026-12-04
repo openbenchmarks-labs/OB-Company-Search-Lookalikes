@@ -6,25 +6,81 @@ headers redacted, so each run keeps a full audit trail of what was sent.
 from __future__ import annotations
 
 import contextlib
-import http.client
 import json
 import math
 import os
+import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Iterator
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import ConnectTimeoutError, MaxRetryError
 
 from .models import RawHttpCall
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 HTTP_TIMEOUT_SEC = 60
 HTTP_ATTEMPTS = 3
-RETRY_STATUSES = {429, 500, 502, 503, 504}
+RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+_SESSIONS: dict[str, requests.Session] = {}
+_SESSIONS_LOCK = threading.Lock()
+_CONNECT = threading.local()
+
+
+def connect_ms() -> float:
+    """Milliseconds this thread has spent opening connections (DNS, TCP and TLS) so far. A timer subtracts the
+    change over the call it times, so no latency includes our connection setup, whichever call opens one."""
+    return getattr(_CONNECT, "ms", 0.0)
+
+
+def _timed(connection_cls: type) -> type:
+    class TimedConnection(connection_cls):
+        def connect(self) -> None:
+            started = time.perf_counter()
+            try:
+                super().connect()
+            finally:
+                _CONNECT.ms = connect_ms() + (time.perf_counter() - started) * 1000
+
+    return TimedConnection
+
+
+class _HTTPPool(HTTPConnectionPool):
+    ConnectionCls = _timed(HTTPConnection)
+
+
+class _HTTPSPool(HTTPSConnectionPool):
+    ConnectionCls = _timed(HTTPSConnection)
+
+
+class _TimedAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {"http": _HTTPPool, "https": _HTTPSPool}
+
+
+def session_for(url: str) -> requests.Session:
+    """The kept-open session for the URL's host, so calls reuse its connections."""
+    parts = urllib.parse.urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    with _SESSIONS_LOCK:
+        session = _SESSIONS.get(origin)
+        if session is None:
+            session = requests.Session()
+            adapter = _TimedAdapter()
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
+            _SESSIONS[origin] = session
+    return session
+
 
 # Headers that carry secrets — normalized to lowercase for case-insensitive
 # matching. Anything matched here is redacted before the raw artifact lands
@@ -144,39 +200,6 @@ def _redact_headers(headers: dict[str, str]) -> dict[str, str]:
     return out
 
 
-class ConnectFailed(OSError):
-    """The TCP connection or TLS handshake never opened, so no request bytes were sent."""
-
-
-class _Connection(http.client.HTTPConnection):
-    def connect(self) -> None:
-        try:
-            super().connect()
-        except OSError as exc:
-            raise ConnectFailed(str(exc)) from exc
-
-
-class _SecureConnection(http.client.HTTPSConnection):
-    def connect(self) -> None:
-        try:
-            super().connect()
-        except OSError as exc:
-            raise ConnectFailed(str(exc)) from exc
-
-
-class _Handler(urllib.request.HTTPHandler):
-    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
-        return self.do_open(_Connection, req)
-
-
-class _SecureHandler(urllib.request.HTTPSHandler):
-    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
-        return self.do_open(_SecureConnection, req)
-
-
-_OPENER = urllib.request.build_opener(_Handler, _SecureHandler)
-
-
 def http_request(
     method: str,
     url: str,
@@ -186,19 +209,17 @@ def http_request(
     body_encoding: str = "json",
     timeout: int = HTTP_TIMEOUT_SEC,
 ) -> tuple[int, Any, int]:
-    """Returns (status, json_or_text, elapsed_ms). Raises the network error
-    when the last allowed attempt fails.
+    """Returns (status, json_or_text, elapsed_ms). Raises the network error when the last allowed attempt fails.
+    Each call goes over the host's kept-open session.
 
-    A GET is retried on network errors and on 429, 500, 502, 503 and 504, with
-    backoff; a numeric Retry-After sets the wait, an HTTP date does not. Any
-    other method is resent only when its connection never opened
-    (ConnectFailed): a request the server may already have received is never
-    sent twice.
+    A GET is retried on network errors and on 429, 500, 502, 503 and 504, with backoff; a numeric Retry-After sets
+    the wait, an HTTP date does not. Any other method is resent only when its connection never opened (a connect
+    timeout, refused connection or failed DNS lookup): a request the server may already have received is never sent
+    twice.
 
-    When a `capture_http_calls()` context is active, every attempt is also
-    appended to the active trace buffer as a fully redacted `RawHttpCall`;
-    a send that got no response is recorded with response_status 0. Adapters
-    don't need to know — the capture is transparent."""
+    When a `capture_http_calls()` context is active, every attempt is also appended to the active trace buffer as a
+    fully redacted `RawHttpCall`; a send that got no response is recorded with response_status 0. Adapters don't
+    need to know — the capture is transparent."""
     data: bytes | None = None
     hdrs = dict(headers or {})
     if body is not None and method.upper() != "GET":
@@ -210,7 +231,7 @@ def http_request(
             hdrs.setdefault("Content-Type", "application/json")
     hdrs.setdefault("Accept", "application/json")
     # Several vendors (Ocean, Lusha) sit behind Cloudflare and return a 403
-    # "Error 1010: Access denied" for the default Python urllib UA. A
+    # "Error 1010: Access denied" for a default Python client UA. A
     # mainstream desktop UA passes their bot filters reliably and is also
     # the right thing to do for any benchmark talking to public APIs.
     hdrs.setdefault(
@@ -218,29 +239,40 @@ def http_request(
         "openbenchmarks-lookalikes/0.1 (+https://openbenchmarks.com/lookalikes)",
     )
 
-    req = urllib.request.Request(url=url, data=data, method=method.upper(), headers=hdrs)
+    session = session_for(url)
     for attempt in range(1, HTTP_ATTEMPTS + 1):
         start = time.monotonic()
+        connect_before = connect_ms()
         try:
-            status, parsed, response_text, retry_after = _send_once(req, timeout)
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
-            _record(method, url, hdrs, body, 0, {"error": f"{type(exc).__name__}: {exc}"}, "", start)
+            response = session.request(method.upper(), url, data=data, headers=hdrs, timeout=timeout)
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            _record(method, url, hdrs, body, 0, {"error": f"{type(exc).__name__}: {exc}"}, "", start, connect_before)
             if attempt == HTTP_ATTEMPTS or not _may_resend(method, exc):
                 raise
-            time.sleep(2 ** attempt)
+            time.sleep(2**attempt)
             continue
-        elapsed_ms = _record(method, url, hdrs, body, status, parsed, response_text, start)
+        response_text = response.content.decode("utf-8", errors="replace")
+        parsed: Any
+        try:
+            parsed = json.loads(response_text)
+        except json.JSONDecodeError:
+            parsed = response_text
+        status = response.status_code
+        elapsed_ms = _record(method, url, hdrs, body, status, parsed, response_text, start, connect_before)
         if method.upper() == "GET" and status in RETRY_STATUSES and attempt < HTTP_ATTEMPTS:
-            time.sleep(_retry_after_sec(retry_after) or 2 ** attempt)
+            time.sleep(_retry_after_sec(response.headers.get("Retry-After")) or 2**attempt)
             continue
         return status, parsed, elapsed_ms
     raise AssertionError("unreachable")
 
 
-def _may_resend(method: str, exc: BaseException) -> bool:
+def _may_resend(method: str, exc: requests.RequestException) -> bool:
     """A GET can always be sent again. Any other method only when no connection opened."""
-    return method.upper() == "GET" or (
-        isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, ConnectFailed)
+    if method.upper() == "GET":
+        return True
+    cause = exc.args[0] if exc.args else None
+    return isinstance(exc, requests.ConnectTimeout) or (
+        isinstance(cause, MaxRetryError) and isinstance(cause.reason, ConnectTimeoutError)
     )
 
 
@@ -253,9 +285,10 @@ def _record(
     parsed: Any,
     response_text: str,
     start: float,
+    connect_before: float,
 ) -> int:
-    """Appends one attempt to the active trace and returns its elapsed ms."""
-    elapsed_ms = int((time.monotonic() - start) * 1000)
+    """Appends one attempt to the active trace and returns its elapsed ms, without the connection setup in it."""
+    elapsed_ms = int((time.monotonic() - start) * 1000 - (connect_ms() - connect_before))
     trace = _HTTP_TRACE.get()
     if trace is not None:
         trace.append(
@@ -271,22 +304,6 @@ def _record(
             )
         )
     return elapsed_ms
-
-
-def _send_once(req: urllib.request.Request, timeout: int) -> tuple[int, Any, str, str | None]:
-    """One request: (status, json_or_text, text, Retry-After header)."""
-    try:
-        with _OPENER.open(req, timeout=timeout) as resp:
-            response_text = resp.read().decode("utf-8", errors="replace")
-            status, headers = resp.status, resp.headers
-    except urllib.error.HTTPError as e:
-        response_text = e.read().decode("utf-8", errors="replace")
-        status, headers = e.code, e.headers
-    try:
-        parsed: Any = json.loads(response_text)
-    except json.JSONDecodeError:
-        parsed = response_text
-    return status, parsed, response_text, headers.get("Retry-After")
 
 
 def _retry_after_sec(value: str | None) -> float | None:

@@ -6,7 +6,9 @@ headers redacted, so each run keeps a full audit trail of what was sent.
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
+import math
 import os
 import time
 import urllib.error
@@ -21,6 +23,8 @@ from .models import RawHttpCall
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 HTTP_TIMEOUT_SEC = 60
+HTTP_ATTEMPTS = 3
+RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 # Headers that carry secrets — normalized to lowercase for case-insensitive
 # matching. Anything matched here is redacted before the raw artifact lands
@@ -140,6 +144,39 @@ def _redact_headers(headers: dict[str, str]) -> dict[str, str]:
     return out
 
 
+class ConnectFailed(OSError):
+    """The TCP connection or TLS handshake never opened, so no request bytes were sent."""
+
+
+class _Connection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        try:
+            super().connect()
+        except OSError as exc:
+            raise ConnectFailed(str(exc)) from exc
+
+
+class _SecureConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        try:
+            super().connect()
+        except OSError as exc:
+            raise ConnectFailed(str(exc)) from exc
+
+
+class _Handler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_Connection, req)
+
+
+class _SecureHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_SecureConnection, req)
+
+
+_OPENER = urllib.request.build_opener(_Handler, _SecureHandler)
+
+
 def http_request(
     method: str,
     url: str,
@@ -149,13 +186,19 @@ def http_request(
     body_encoding: str = "json",
     timeout: int = HTTP_TIMEOUT_SEC,
 ) -> tuple[int, Any, int]:
-    """Returns (status, json_or_text, elapsed_ms). Raises on network errors
-    so callers can decide whether to retry.
+    """Returns (status, json_or_text, elapsed_ms). Raises the network error
+    when the last allowed attempt fails.
 
-    When a `capture_http_calls()` context is active, every call here is
-    also appended to the active trace buffer as a fully redacted
-    `RawHttpCall`. Adapters don't need to know — the capture is
-    transparent."""
+    A GET is retried on network errors and on 429, 500, 502, 503 and 504, with
+    backoff; a numeric Retry-After sets the wait, an HTTP date does not. Any
+    other method is resent only when its connection never opened
+    (ConnectFailed): a request the server may already have received is never
+    sent twice.
+
+    When a `capture_http_calls()` context is active, every attempt is also
+    appended to the active trace buffer as a fully redacted `RawHttpCall`;
+    a send that got no response is recorded with response_status 0. Adapters
+    don't need to know — the capture is transparent."""
     data: bytes | None = None
     hdrs = dict(headers or {})
     if body is not None and method.upper() != "GET":
@@ -176,29 +219,43 @@ def http_request(
     )
 
     req = urllib.request.Request(url=url, data=data, method=method.upper(), headers=hdrs)
-    start = time.monotonic()
-    status: int
-    parsed: Any
-    response_text = ""
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
-            elapsed_ms = int((time.monotonic() - start) * 1000)
-            response_text = raw.decode("utf-8", errors="replace")
-            try:
-                parsed = json.loads(response_text)
-            except json.JSONDecodeError:
-                parsed = response_text
-            status = resp.status
-    except urllib.error.HTTPError as e:
-        elapsed_ms = int((time.monotonic() - start) * 1000)
-        response_text = e.read().decode("utf-8", errors="replace")
+    for attempt in range(1, HTTP_ATTEMPTS + 1):
+        start = time.monotonic()
         try:
-            parsed = json.loads(response_text)
-        except json.JSONDecodeError:
-            parsed = response_text
-        status = e.code
+            status, parsed, response_text, retry_after = _send_once(req, timeout)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            _record(method, url, hdrs, body, 0, {"error": f"{type(exc).__name__}: {exc}"}, "", start)
+            if attempt == HTTP_ATTEMPTS or not _may_resend(method, exc):
+                raise
+            time.sleep(2 ** attempt)
+            continue
+        elapsed_ms = _record(method, url, hdrs, body, status, parsed, response_text, start)
+        if method.upper() == "GET" and status in RETRY_STATUSES and attempt < HTTP_ATTEMPTS:
+            time.sleep(_retry_after_sec(retry_after) or 2 ** attempt)
+            continue
+        return status, parsed, elapsed_ms
+    raise AssertionError("unreachable")
 
+
+def _may_resend(method: str, exc: BaseException) -> bool:
+    """A GET can always be sent again. Any other method only when no connection opened."""
+    return method.upper() == "GET" or (
+        isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, ConnectFailed)
+    )
+
+
+def _record(
+    method: str,
+    url: str,
+    hdrs: dict[str, str],
+    body: Any,
+    status: int,
+    parsed: Any,
+    response_text: str,
+    start: float,
+) -> int:
+    """Appends one attempt to the active trace and returns its elapsed ms."""
+    elapsed_ms = int((time.monotonic() - start) * 1000)
     trace = _HTTP_TRACE.get()
     if trace is not None:
         trace.append(
@@ -213,5 +270,28 @@ def http_request(
                 elapsed_ms=elapsed_ms,
             )
         )
+    return elapsed_ms
 
-    return status, parsed, elapsed_ms
+
+def _send_once(req: urllib.request.Request, timeout: int) -> tuple[int, Any, str, str | None]:
+    """One request: (status, json_or_text, text, Retry-After header)."""
+    try:
+        with _OPENER.open(req, timeout=timeout) as resp:
+            response_text = resp.read().decode("utf-8", errors="replace")
+            status, headers = resp.status, resp.headers
+    except urllib.error.HTTPError as e:
+        response_text = e.read().decode("utf-8", errors="replace")
+        status, headers = e.code, e.headers
+    try:
+        parsed: Any = json.loads(response_text)
+    except json.JSONDecodeError:
+        parsed = response_text
+    return status, parsed, response_text, headers.get("Retry-After")
+
+
+def _retry_after_sec(value: str | None) -> float | None:
+    try:
+        seconds = float(value or "")
+    except ValueError:
+        return None
+    return min(seconds, 60.0) if math.isfinite(seconds) and seconds > 0 else None

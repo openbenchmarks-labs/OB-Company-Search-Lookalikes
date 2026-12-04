@@ -2,12 +2,19 @@
 from __future__ import annotations
 
 import math
+import random
 import re
 from typing import Any
 
 from harness.models import now_iso
 
 PRECISION_CUTOFFS = (10, 25, 100)
+
+# Bootstrap over seeds for the board's uncertainty fields. The RNG is seeded per tool (and per
+# pair of tools), so a row's interval does not move when another tool is added or removed.
+BOOTSTRAP_RESAMPLES = 2000
+BOOTSTRAP_SEED = 0
+CI_LEVEL = 95.0
 
 # --------------------------------------------------------------------------- #
 # Failed cells                                                                #
@@ -76,7 +83,106 @@ def _nearest_rank(sorted_values: list[int], q: float) -> int | None:
     return sorted_values[max(0, math.ceil(q / 100 * len(sorted_values)) - 1)]
 
 
-def recompute_leaderboard(snapshot: dict[str, Any], k: int) -> None:
+# --------------------------------------------------------------------------- #
+# Uncertainty                                                                 #
+# --------------------------------------------------------------------------- #
+# avg Precision@K is a mean over seeds, so it moves with the seed set. Each row
+# gets a percentile-bootstrap interval over its seeds, and each pair of adjacent
+# rows gets a paired bootstrap over the seeds both tools were scored on. Rows
+# whose gap is not distinguishable share a tie group. Intervals from a handful
+# of seeds are too narrow; read them as a floor on the uncertainty.
+
+def seed_scores_at_k(cells: list[dict[str, Any]], k: int) -> dict[str, float]:
+    """Per-seed Precision@K behind `avg_precision_at_k`: judged cells scored at K,
+    plus 0 for each seed answered with an empty list. Error cells stay out.
+    Empty if the tool is not scored at K at all."""
+    scores: dict[str, float] = {}
+    for c in cells:
+        if c.get("precision_at_k") is not None and (
+            c.get("max_results") is None or int(c["max_results"]) >= k
+        ):
+            scores[c["seed_slug"]] = float(c["precision_at_k"])
+    if not scores:
+        return {}
+    for c in cells:
+        if cell_failure_kind(c) == "empty":
+            scores.setdefault(c["seed_slug"], 0.0)
+    return scores
+
+
+def _percentile(sorted_values: list[float], q: float) -> float:
+    """Nearest-rank percentile of an ascending list, q in [0, 100]."""
+    return sorted_values[min(len(sorted_values) - 1, max(0, math.ceil(q / 100 * len(sorted_values)) - 1))]
+
+
+def bootstrap_mean_ci(
+    values: list[float], *, n_resamples: int, rng: random.Random, level: float = CI_LEVEL,
+) -> tuple[float, float] | None:
+    """Percentile-bootstrap interval for the mean of `values`; None if empty."""
+    n = len(values)
+    if n == 0:
+        return None
+    means = sorted(sum(rng.choices(values, k=n)) / n for _ in range(n_resamples))
+    tail = (100.0 - level) / 2
+    return _percentile(means, tail), _percentile(means, 100.0 - tail)
+
+
+def _attach_uncertainty(
+    rows: list[dict[str, Any]], scores: dict[str, dict[str, float]], *, n_resamples: int, seed: int,
+) -> None:
+    """Add CI, adjacent-gap and tie-group fields to ranked `rows` (in rank order)."""
+    for row in rows:
+        slug = row["provider_slug"]
+        ci = bootstrap_mean_ci(
+            list(scores.get(slug, {}).values()),
+            n_resamples=n_resamples, rng=random.Random(f"{seed}:{slug}"),
+        )
+        row["avg_precision_at_k_ci_low"] = round(ci[0], 2) if ci else None
+        row["avg_precision_at_k_ci_high"] = round(ci[1], 2) if ci else None
+
+    group = 0
+    ranked = [r for r in rows if r["avg_precision_at_k"] is not None]
+    for i, row in enumerate(ranked):
+        nxt = ranked[i + 1] if i + 1 < len(ranked) else None
+        row["gap_to_next_ci_low"] = row["gap_to_next_ci_high"] = None
+        row["seeds_shared_with_next"] = None
+        row["distinguishable_from_next"] = None
+        if nxt is not None:
+            a, b = scores[row["provider_slug"]], scores[nxt["provider_slug"]]
+            shared = sorted(a.keys() & b.keys())
+            row["seeds_shared_with_next"] = len(shared)
+            ci = bootstrap_mean_ci(
+                [a[s] - b[s] for s in shared], n_resamples=n_resamples,
+                rng=random.Random(f"{seed}:{row['provider_slug']}:{nxt['provider_slug']}"),
+            )
+            if ci:
+                row["gap_to_next_ci_low"] = round(ci[0], 2)
+                row["gap_to_next_ci_high"] = round(ci[1], 2)
+                # Needs at least two shared seeds; one seed always gives a zero-width interval.
+                row["distinguishable_from_next"] = len(shared) >= 2 and (ci[0] > 0 or ci[1] < 0)
+            else:
+                row["distinguishable_from_next"] = False
+        if i == 0 or ranked[i - 1]["distinguishable_from_next"]:
+            group += 1
+        row["tie_group"] = group
+
+    # rank_range: the ranks a row's tie group spans, e.g. [3, 5].
+    for row in ranked:
+        members = [r for r in ranked if r["tie_group"] == row["tie_group"]]
+        row["rank_range"] = [members[0]["rank"], members[-1]["rank"]]
+    for row in rows:
+        if row["avg_precision_at_k"] is None:
+            row["gap_to_next_ci_low"] = row["gap_to_next_ci_high"] = None
+            row["seeds_shared_with_next"] = None
+            row["distinguishable_from_next"] = None
+            row["tie_group"] = None
+            row["rank_range"] = None
+
+
+def recompute_leaderboard(
+    snapshot: dict[str, Any], k: int, *,
+    n_resamples: int = BOOTSTRAP_RESAMPLES, bootstrap_seed: int = BOOTSTRAP_SEED,
+) -> None:
     """Re-aggregate `snapshot.leaderboard` from the current `seed_vendors`
     cells, so the board is always derived from one source of truth."""
     cells: list[dict[str, Any]] = snapshot.get("seed_vendors", [])
@@ -104,8 +210,10 @@ def recompute_leaderboard(snapshot: dict[str, Any], k: int) -> None:
             }
         )
 
+    scores: dict[str, dict[str, float]] = {}
     for row in rows:
         my_cells = by_vendor.get(row["provider_slug"], [])
+        scores[row["provider_slug"]] = seed_scores_at_k(my_cells, k)
         judged_cells = [c for c in my_cells if c.get("precision_at_k") is not None]
         primary_cells = [
             c for c in judged_cells
@@ -213,5 +321,6 @@ def recompute_leaderboard(snapshot: dict[str, Any], k: int) -> None:
     )
     for idx, row in enumerate(rows, start=1):
         row["rank"] = idx
+    _attach_uncertainty(rows, scores, n_resamples=n_resamples, seed=bootstrap_seed)
 
     snapshot["generated_at"] = now_iso()

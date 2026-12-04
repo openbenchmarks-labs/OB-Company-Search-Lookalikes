@@ -147,3 +147,20 @@ def test_rejudge_classifies_from_saved_attempts(tmp_path: Path, monkeypatch: pyt
     rj.main()
     kinds = {c["provider_slug"]: c.get("failure_kind") for c in snapshot["seed_vendors"]}
     assert kinds == {"tool-a": "empty", "tool-b": "error"}
+
+
+def test_interval_resamples_the_same_seeds_as_the_average(snap: dict) -> None:
+    """Zeroed seeds are resampled as 0; excluded seeds stay out; a tool with no judged seed
+    gets no interval and no tie group."""
+    from judge.leaderboard import seed_scores_at_k
+    rows = _rows(snap)
+    for tool in ("empty", "notfound", "flaky"):
+        cells = [c for c in snap["seed_vendors"] if c["provider_slug"] == tool]
+        scores = seed_scores_at_k(cells, 100)
+        assert round(sum(scores.values()) / len(scores), 2) == rows[tool]["avg_precision_at_k"]
+        assert rows[tool]["avg_precision_at_k_ci_low"] <= rows[tool]["avg_precision_at_k"]
+    assert sorted(seed_scores_at_k([c for c in snap["seed_vendors"] if c["provider_slug"] == "empty"], 100)
+                  .values()) == [0.0, 0.0, 40.0, 60.0]
+    never = rows["never"]
+    assert never["avg_precision_at_k_ci_low"] is None and never["tie_group"] is None
+    assert never["rank_range"] is None

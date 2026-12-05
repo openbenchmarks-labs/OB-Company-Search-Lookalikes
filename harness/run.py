@@ -221,9 +221,9 @@ def run_vendor_for_seed(
                 "latency_ms": run.latency_ms,
             }
             attempts.append(attempt)
-            last_error = f"{config.get('name', '?')}: judge failed — {exc}"
-            time.sleep(THROTTLE_SEC)
-            continue
+            # Not scored: picking the best of the other setups would rank this tool on fewer
+            # setups than it has. The whole cell fails, so a rerun or rejudge picks it up.
+            return None, f"{config.get('name', '?')}: judge failed — {exc}", attempts
 
         attempt["result"] = {
             "status": "ok",

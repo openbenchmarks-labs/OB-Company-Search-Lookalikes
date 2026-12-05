@@ -710,25 +710,14 @@ class Judge:
             },
         )
         if getattr(resp, "stop_reason", None) == "refusal":
-            raise RuntimeError(f"anthropic judge refusal: {getattr(resp, 'stop_details', None)}")
+            raise JudgeRefusal(f"anthropic judge refusal: {getattr(resp, 'stop_details', None)}")
         return next(b.text for b in resp.content if b.type == "text"), _anthropic_usage(resp)
 
     def score_run(self, seed: Seed, run: RunResult) -> JudgedRun:
-        judged: list[JudgedCandidate] = []
-        for c in run.candidates:
-            try:
-                judged.append(self.score_candidate(seed, c))
-            except Exception as exc:  # noqa: BLE001
-                # A judge failure on one candidate shouldn't poison the
-                # whole cell — record it as "not relevant" with the
-                # error so the audit trail keeps the signal.
-                judged.append(
-                    JudgedCandidate(
-                        candidate=c,
-                        relevant=False,
-                        rationale=f"judge error: {exc}",
-                    )
-                )
+        # A failed judge call propagates: an unjudged candidate must not be
+        # scored as "not relevant". The runner records the config as
+        # judge_crash instead of scoring it.
+        judged = [self.score_candidate(seed, c) for c in run.candidates]
         return JudgedRun(
             run=run, judged=judged, judge_model=self.label(), judged_at=now_iso()
         )
@@ -1044,6 +1033,29 @@ def resolve_judge_models(cli_judges: str | None = None, cli_single: str | None =
     return [single] if single else list(DEFAULT_PANEL)
 
 
+# A failed judge call that may pass on a second try (a timeout, a dropped connection, a
+# rate limit, a server error, a malformed response) is retried this many times, with a
+# growing wait, before the panel leaves that judge's seat empty.
+JUDGE_RETRIES = 3
+
+
+class JudgeError(RuntimeError):
+    """Judge calls failed and left candidates without a majority verdict."""
+
+
+class JudgeRefusal(RuntimeError):
+    """The judge model declined to answer; asking again gets the same refusal."""
+
+
+def _worth_retrying(exc: Exception) -> bool:
+    """False for errors a second call repeats: a refusal, a bad request, a rejected key, a
+    wrong model name. The SDKs put the HTTP status on `status_code`."""
+    if isinstance(exc, JudgeRefusal):
+        return False
+    status = getattr(exc, "status_code", None)
+    return status is None or status in (408, 409, 429) or status >= 500
+
+
 @dataclasses.dataclass
 class JudgePanel:
     """Scores each candidate with N judges and aggregates by majority vote, keeping
@@ -1091,13 +1103,22 @@ class JudgePanel:
             return "mock-judge"
         return judge_model_label([j.model for j in self.judges])
 
-    def _score_one(self, seed: Seed, ji: int, ci: int, candidate: Candidate) -> tuple[int, int, JudgedCandidate]:
-        """Score one (judge, candidate). A judge failure on one candidate is
-        recorded as not-relevant with the error, never poisoning the cell."""
-        try:
-            return ji, ci, self.judges[ji].score_candidate(seed, candidate)
-        except Exception as exc:  # noqa: BLE001
-            return ji, ci, JudgedCandidate(candidate=candidate, relevant=False, rationale=f"judge error: {exc}")
+    def _score_one(
+        self, seed: Seed, ji: int, ci: int, candidate: Candidate
+    ) -> tuple[int, int, JudgedCandidate | None, str | None]:
+        """Score one (judge, candidate). A judge failure is returned as an error, not as a
+        vote: it leaves that judge's seat empty, so a later judge is consulted in its place
+        when one is left, and score_run fails the cell if the majority still can't be decided."""
+        err = None
+        for attempt in range(1 + JUDGE_RETRIES):
+            try:
+                return ji, ci, self.judges[ji].score_candidate(seed, candidate), None
+            except Exception as exc:  # noqa: BLE001
+                err = f"{self.vote_labels[ji]}: {type(exc).__name__}: {exc}"
+                if self.mock or attempt == JUDGE_RETRIES or not _worth_retrying(exc):
+                    break
+                time.sleep(min(2 ** (attempt + 1), 30))  # 2s, 4s, 8s
+        return ji, ci, None, err
 
     def _run_tasks(
         self,
@@ -1105,6 +1126,7 @@ class JudgePanel:
         candidates: list[Candidate],
         tasks: list[tuple[int, int]],
         results: list[list[JudgedCandidate | None]],
+        errors: dict[tuple[int, int], str],
     ) -> None:
         """Execute (judge, candidate) tasks, filling results[ji][ci] — filled in
         any order; aggregation is in candidate order, so the JudgedRun is
@@ -1117,8 +1139,10 @@ class JudgePanel:
             # Sequential — mock path (fast, deterministic trace order) and the
             # trivial single-call case.
             for ji, ci in tasks:
-                _, _, jc = self._score_one(seed, ji, ci, candidates[ci])
+                _, _, jc, err = self._score_one(seed, ji, ci, candidates[ci])
                 results[ji][ci] = jc
+                if err:
+                    errors[(ji, ci)] = err
         else:
             # Live fan-out. Each task runs in a COPY of the current context so the
             # active capture_judge_calls() buffer (a ContextVar) is visible in the
@@ -1130,8 +1154,10 @@ class JudgePanel:
                     for ji, ci in tasks
                 ]
                 for fut in concurrent.futures.as_completed(futures):
-                    ji, ci, jc = fut.result()
+                    ji, ci, jc, err = fut.result()
                     results[ji][ci] = jc
+                    if err:
+                        errors[(ji, ci)] = err
 
     @staticmethod
     def _decided(results: list[list[JudgedCandidate | None]], ci: int, n_j: int) -> bool:
@@ -1148,6 +1174,7 @@ class JudgePanel:
         candidates = run.candidates
         n_j = len(self.judges)
         results: list[list[JudgedCandidate | None]] = [[None] * len(candidates) for _ in range(n_j)]
+        errors: dict[tuple[int, int], str] = {}
 
         gate = (
             self.gated
@@ -1159,7 +1186,7 @@ class JudgePanel:
             self._run_tasks(
                 seed, candidates,
                 [(ji, ci) for ji in range(n_j) for ci in range(len(candidates))],
-                results,
+                results, errors,
             )
         else:
             # Round 1: the minimum majority-sized bench votes on everything.
@@ -1167,7 +1194,7 @@ class JudgePanel:
             self._run_tasks(
                 seed, candidates,
                 [(ji, ci) for ji in range(majority) for ci in range(len(candidates))],
-                results,
+                results, errors,
             )
             # Later judges only see candidates whose outcome is still open —
             # with N=3, the third judge runs only where the first two disagree.
@@ -1175,7 +1202,18 @@ class JudgePanel:
                 open_cis = [ci for ci in range(len(candidates)) if not self._decided(results, ci, n_j)]
                 if not open_cis:
                     break
-                self._run_tasks(seed, candidates, [(ji, ci) for ci in open_cis], results)
+                self._run_tasks(seed, candidates, [(ji, ci) for ci in open_cis], results, errors)
+
+        # A failed judge call is not a vote. If the votes that did come back cannot decide
+        # the majority on their own, the candidate has no verdict, and the cell fails as a
+        # judge error: `harness.rejudge --resume` judges it again from the saved raw file.
+        unresolved = [ci for ci in range(len(candidates)) if not self._decided(results, ci, n_j)]
+        if unresolved:
+            first = next(errors[key] for key in sorted(errors) if key[1] in unresolved)
+            raise JudgeError(
+                f"{len(unresolved)} of {len(candidates)} candidates have no majority verdict "
+                f"after {len(errors)} failed judge call(s); first: {first}"
+            )
 
         judged: list[JudgedCandidate] = []
         for ci, c in enumerate(candidates):

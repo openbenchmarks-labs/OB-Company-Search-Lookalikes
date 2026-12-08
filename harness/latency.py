@@ -57,6 +57,7 @@ def _timed_call(setup: Setup, seed: Seed, k: int) -> dict[str, Any]:
         "status": "error" if run.error else "ok",
         "error": run.error,
         "latency_ms": run.latency_ms,
+        "config": run.config,
         "wall_ms": round(wall_ms, 1),
         "cost_usd": run.cost_usd,
         "candidates": [{"name": c.name, "domain": c.domain, "description": c.description}

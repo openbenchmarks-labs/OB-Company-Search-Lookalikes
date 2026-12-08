@@ -34,7 +34,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from ..http_client import http_request, require_env
+from ..http_client import connect_ms, http_request, require_env
 from ..models import Candidate, RunResult, Seed, take_top
 from ..spec_runner import _normalized_domain, _without_duplicates, _without_seed
 from ..tool_specs import ToolConfig, load_tool
@@ -155,6 +155,7 @@ def run_task(tool: ToolConfig, seed: Seed, k: int, config: dict[str, Any]) -> Ru
     slug = tool.tool
     headers = {"x-api-key": require_env("PARALLEL_API_KEY")["PARALLEL_API_KEY"]}
     started = time.monotonic()
+    setup_before = connect_ms()
     resumed = _resume_run_id(seed, slug)
     if resumed:
         status, payload = 202, {"run_id": resumed}
@@ -189,7 +190,7 @@ def run_task(tool: ToolConfig, seed: Seed, k: int, config: dict[str, Any]) -> Ru
         if status != 408 or time.monotonic() - started > MAX_WAIT_SEC:
             break
 
-    elapsed_ms = int((time.monotonic() - started) * 1000)
+    elapsed_ms = int((time.monotonic() - started) * 1000 - (connect_ms() - setup_before))
     if resumed and isinstance(result, dict) and _run_seconds(result) is not None:
         # The wall clock started after the run did; the run's own timestamps give its latency.
         elapsed_ms = int(_run_seconds(result) * 1000)

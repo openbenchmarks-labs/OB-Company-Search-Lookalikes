@@ -41,6 +41,7 @@ import os
 import sys
 import time
 import traceback
+from pathlib import Path
 from typing import Any
 
 from judge.leaderboard import recompute_leaderboard
@@ -50,6 +51,7 @@ from judge.metrics import primary_metric
 from . import mock_tool
 from .adapters import REGISTRY
 from .http_client import capture_http_calls
+from .latency import Setup, run_pass, write_summary
 from .models import JudgedRun, RunResult, Seed
 from .snapshot import (
     DEFAULT_K,
@@ -246,6 +248,28 @@ def run_vendor_for_seed(
     return best_judged(judged_runs), None, attempts
 
 
+def _warm_url(slug: str, mock: bool) -> str | None:
+    """The vendor's base URL, for warming its connection. Adapters without a declared host (CLI, per-model
+    endpoints) return None and skip warm-up; their first call still has its connection setup left out."""
+    if mock:
+        return None
+    mod = REGISTRY[slug]
+    spec = getattr(mod, "SPEC", None)
+    return spec.base_url if spec is not None else getattr(mod, "BASE_URL", None)
+
+
+def latency_setups(vendors: list[str], mock: bool, config_name: str | None) -> list[Setup]:
+    """One setup per (vendor, config): the sweep the accuracy run makes, without the judge."""
+    setups: list[Setup] = []
+    for slug in vendors:
+        runner = get_runner(slug, mock)
+        for cfg in runner["CONFIGS"]:
+            if config_name and cfg.get("name") != config_name:
+                continue
+            setups.append(Setup(f"{slug}/{cfg['name']}", runner["run"], cfg, _warm_url(slug, mock)))
+    return setups
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", help="comma-separated vendor slugs")
@@ -311,7 +335,28 @@ def main() -> int:
         default=None,
         help="max judge LLM calls in flight PER cell (default 3; env LOOKALIKE_JUDGE_CONCURRENCY). Live ceiling = concurrency x this.",
     )
+    parser.add_argument(
+        "--latency",
+        action="store_true",
+        help=(
+            "latency pass: one timed call per (setup, seed), setups one after another, no judge. "
+            "Each call is saved under --out; rerun with the same --out to resume."
+        ),
+    )
+    parser.add_argument("--out", help="output folder for --latency and --summary-only")
+    parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="rebuild latency.md and latency.json from an existing --out, with no calls",
+    )
     args = parser.parse_args()
+
+    if args.summary_only:
+        if not args.out:
+            print("--summary-only needs --out", file=sys.stderr)
+            return 1
+        write_summary(Path(args.out))
+        return 0
 
     snapshot = read_snapshot()
     seeds = select_seeds(read_seeds(), parse_csv(args.seeds))
@@ -324,6 +369,13 @@ def main() -> int:
     if not vendors:
         print("no vendors matched filter", file=sys.stderr)
         return 1
+
+    if args.latency:
+        if not args.out:
+            print("--latency needs --out", file=sys.stderr)
+            return 1
+        run_pass(seeds, latency_setups(vendors, args.mock, args.config), k, Path(args.out))
+        return 0
 
     cell_concurrency = _resolve_int(args.concurrency, "LOOKALIKE_CELL_CONCURRENCY", 4)
     judge_concurrency = _resolve_int(args.judge_concurrency, "LOOKALIKE_JUDGE_CONCURRENCY", 3)

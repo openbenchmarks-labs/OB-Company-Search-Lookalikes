@@ -8,14 +8,18 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Iterator
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 from .models import RawHttpCall
 
@@ -140,6 +144,64 @@ def _redact_headers(headers: dict[str, str]) -> dict[str, str]:
     return out
 
 
+# Connection setup time per thread. Each call stays on the thread that makes it, so the delta
+# around a call is the setup that call paid.
+_CONNECT = threading.local()
+# Sessions keep connections open per origin. The pool holds up to this many idle connections,
+# enough for the concurrent callers one host gets.
+POOL_MAXSIZE = 64
+_SESSIONS: dict[str, requests.Session] = {}
+_SESSIONS_LOCK = threading.Lock()
+
+
+def connect_ms() -> float:
+    """Connection setup time this thread has paid so far, in ms."""
+    return getattr(_CONNECT, "ms", 0.0)
+
+
+def _timed(base: type) -> type:
+    class Timed(base):
+        def connect(self) -> None:
+            start = time.monotonic()
+            try:
+                super().connect()
+            finally:
+                _CONNECT.ms = connect_ms() + (time.monotonic() - start) * 1000
+
+    return Timed
+
+
+class _TimedHTTPConnectionPool(HTTPConnectionPool):
+    ConnectionCls = _timed(HTTPConnection)
+
+
+class _TimedHTTPSConnectionPool(HTTPSConnectionPool):
+    ConnectionCls = _timed(HTTPSConnection)
+
+
+class _TimedAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {
+            "http": _TimedHTTPConnectionPool,
+            "https": _TimedHTTPSConnectionPool,
+        }
+
+
+def _session(url: str) -> requests.Session:
+    parts = urllib.parse.urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    with _SESSIONS_LOCK:
+        session = _SESSIONS.get(origin)
+        if session is None:
+            session = requests.Session()
+            adapter = _TimedAdapter(pool_maxsize=POOL_MAXSIZE)
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
+            _SESSIONS[origin] = session
+        return session
+
+
 def http_request(
     method: str,
     url: str,
@@ -151,6 +213,11 @@ def http_request(
 ) -> tuple[int, Any, int]:
     """Returns (status, json_or_text, elapsed_ms). Raises on network errors
     so callers can decide whether to retry.
+
+    elapsed_ms runs from sending the request to receiving the whole body,
+    with this call's connection setup taken out. A kept-open connection
+    therefore pays nothing for setup, and a new one pays only its own
+    round trip.
 
     When a `capture_http_calls()` context is active, every call here is
     also appended to the active trace buffer as a fully redacted
@@ -167,7 +234,7 @@ def http_request(
             hdrs.setdefault("Content-Type", "application/json")
     hdrs.setdefault("Accept", "application/json")
     # Several vendors (Ocean, Lusha) sit behind Cloudflare and return a 403
-    # "Error 1010: Access denied" for the default Python urllib UA. A
+    # "Error 1010: Access denied" for the default Python UA. A
     # mainstream desktop UA passes their bot filters reliably and is also
     # the right thing to do for any benchmark talking to public APIs.
     hdrs.setdefault(
@@ -175,29 +242,16 @@ def http_request(
         "openbenchmarks-lookalikes/0.1 (+https://openbenchmarks.com/lookalikes)",
     )
 
-    req = urllib.request.Request(url=url, data=data, method=method.upper(), headers=hdrs)
+    setup_before = connect_ms()
     start = time.monotonic()
-    status: int
-    parsed: Any
-    response_text = ""
+    resp = _session(url).request(method.upper(), url, headers=hdrs, data=data, timeout=timeout)
+    response_text = resp.content.decode("utf-8", errors="replace")
+    elapsed_ms = int((time.monotonic() - start) * 1000 - (connect_ms() - setup_before))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
-            elapsed_ms = int((time.monotonic() - start) * 1000)
-            response_text = raw.decode("utf-8", errors="replace")
-            try:
-                parsed = json.loads(response_text)
-            except json.JSONDecodeError:
-                parsed = response_text
-            status = resp.status
-    except urllib.error.HTTPError as e:
-        elapsed_ms = int((time.monotonic() - start) * 1000)
-        response_text = e.read().decode("utf-8", errors="replace")
-        try:
-            parsed = json.loads(response_text)
-        except json.JSONDecodeError:
-            parsed = response_text
-        status = e.code
+        parsed: Any = json.loads(response_text)
+    except json.JSONDecodeError:
+        parsed = response_text
+    status = resp.status_code
 
     trace = _HTTP_TRACE.get()
     if trace is not None:

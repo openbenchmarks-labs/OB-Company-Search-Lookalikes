@@ -511,7 +511,7 @@ def run_list_then_describe(v: ModelVendor, seed: Seed, k: int, config: dict[str,
          "describe_input_tokens": desc_in, "describe_output_tokens": desc_out,
          "describe_calls": len(kept), "describe_failures": failed,
          "list_latency_ms": list_ms, "describe_wall_ms": describe_ms},
-        kept, list_ms + describe_ms, cost_usd=round(cost, 6) if cost is not None else None,
+        kept, list_ms, cost_usd=round(cost, 6) if cost is not None else None,
         requested_k=k, duplicates_removed=duplicates, sent_count=sent,
     )
 

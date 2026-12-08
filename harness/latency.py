@@ -1,9 +1,9 @@
 """Latency pass: one timed call per (setup, seed), setups one after another.
 
 Each setup first opens its vendor host's connection without sending a request, then times every seed in turn.
-No judge runs and no grade is written. Each finished call is saved as
-<out>/<setup>__<...>/<seed>.json; a file that already exists is skipped, so an interrupted pass
-resumes with the same --out. write_summary turns those files into latency.md and latency.json.
+No judge runs and no grade is written. Each call is saved as <out>/<setup>__<...>/<seed>.json, a call that raised
+as status "crash" with its error, and the pass goes on. With the same --out an interrupted pass resumes: saved
+calls are skipped, crashed ones are asked again. write_summary turns those files into latency.md and latency.json.
 """
 from __future__ import annotations
 
@@ -35,15 +35,25 @@ def _seed_path(out: Path, label: str, seed: Seed) -> Path:
     return out / label.replace("/", "__") / f"{seed.seed_slug}.json"
 
 
+def _owed(out: Path, label: str, seed: Seed) -> bool:
+    """Never called, or the call raised before the adapter could record it; a vendor's error reply is final."""
+    path = _seed_path(out, label, seed)
+    return not path.exists() or json.loads(path.read_text(encoding="utf-8"))["status"] == "crash"
+
+
 def _timed_call(setup: Setup, seed: Seed, k: int) -> dict[str, Any]:
     before = connect_ms()
     start = time.monotonic()
-    with capture_http_calls() as calls:
-        run = setup.run(seed, k, setup.config)
+    rec: dict[str, Any] = {"setup": setup.label, "seed_slug": seed.seed_slug}
+    try:
+        with capture_http_calls() as calls:
+            run = setup.run(seed, k, setup.config)
+    except Exception as exc:  # noqa: BLE001 - one raised call is recorded and the pass goes on
+        return rec | {"status": "crash", "error": f"{type(exc).__name__}: {exc}", "latency_ms": None,
+                      "wall_ms": None, "cost_usd": None, "candidates": [],
+                      "vendor_calls": [raw_http_call_to_dict(c) for c in calls]}
     wall_ms = (time.monotonic() - start) * 1000 - (connect_ms() - before)
-    return {
-        "setup": setup.label,
-        "seed_slug": seed.seed_slug,
+    return rec | {
         "status": "error" if run.error else "ok",
         "error": run.error,
         "latency_ms": run.latency_ms,
@@ -58,7 +68,7 @@ def _timed_call(setup: Setup, seed: Seed, k: int) -> dict[str, Any]:
 def run_pass(seeds: Sequence[Seed], setups: Sequence[Setup], k: int, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     for setup in setups:
-        pending = [s for s in seeds if not _seed_path(out, setup.label, s).exists()]
+        pending = [s for s in seeds if _owed(out, setup.label, s)]
         if not pending:
             print(f"[{setup.label}] done already, skipping")
             continue

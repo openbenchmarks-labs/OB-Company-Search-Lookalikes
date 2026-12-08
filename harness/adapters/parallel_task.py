@@ -191,9 +191,8 @@ def run_task(tool: ToolConfig, seed: Seed, k: int, config: dict[str, Any]) -> Ru
             break
 
     elapsed_ms = int((time.monotonic() - started) * 1000 - (connect_ms() - setup_before))
-    if isinstance(result, dict) and _run_seconds(result) is not None:
-        # The job's own created_at to modified_at is its latency. Our polling and the create
-        # round trip are not part of it.
+    if resumed and isinstance(result, dict) and _run_seconds(result) is not None:
+        # The wall clock started after the run did; the run's own timestamps give its latency.
         elapsed_ms = int(_run_seconds(result) * 1000)
     out_config = {**config, "run_id": run_id, **({"resumed_run": True} if resumed else {}),
                   **({"min_items_rejected": min_items_rejected} if min_items_rejected else {}),

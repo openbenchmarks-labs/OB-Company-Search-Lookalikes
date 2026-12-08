@@ -202,6 +202,19 @@ def _session(url: str) -> requests.Session:
         return session
 
 
+def warm(url: str) -> None:
+    """Open the kept-open connection to the url's host without sending a request. The connection goes back to
+    the pool, so the next request to that host reuses it."""
+    req = requests.Request("GET", url).prepare()
+    pool = _session(url).get_adapter(url).get_connection_with_tls_context(req, verify=True)
+    conn = pool._get_conn()
+    try:
+        if conn.sock is None:
+            conn.connect()
+    finally:
+        pool._put_conn(conn)
+
+
 def http_request(
     method: str,
     url: str,

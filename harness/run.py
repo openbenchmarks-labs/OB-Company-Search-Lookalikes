@@ -248,6 +248,16 @@ def run_vendor_for_seed(
     return best_judged(judged_runs), None, attempts
 
 
+def _warm_url(slug: str, mock: bool) -> str | None:
+    """The vendor's base URL, for warming its connection. Adapters without a declared host (CLI, per-model
+    endpoints) return None and skip warm-up; their first call still has its connection setup left out."""
+    if mock:
+        return None
+    mod = REGISTRY[slug]
+    spec = getattr(mod, "SPEC", None)
+    return spec.base_url if spec is not None else getattr(mod, "BASE_URL", None)
+
+
 def latency_setups(vendors: list[str], mock: bool, config_name: str | None) -> list[Setup]:
     """One setup per (vendor, config): the sweep the accuracy run makes, without the judge."""
     setups: list[Setup] = []
@@ -256,7 +266,7 @@ def latency_setups(vendors: list[str], mock: bool, config_name: str | None) -> l
         for cfg in runner["CONFIGS"]:
             if config_name and cfg.get("name") != config_name:
                 continue
-            setups.append(Setup(f"{slug}/{cfg['name']}", runner["run"], cfg))
+            setups.append(Setup(f"{slug}/{cfg['name']}", runner["run"], cfg, _warm_url(slug, mock)))
     return setups
 
 

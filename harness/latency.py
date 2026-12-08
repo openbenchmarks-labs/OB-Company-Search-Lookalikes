@@ -1,6 +1,6 @@
 """Latency pass: one timed call per (setup, seed), setups one after another.
 
-Each setup gets one untimed warm-up call, which opens its connection, then every seed in turn.
+Each setup first opens its vendor host's connection without sending a request, then times every seed in turn.
 No judge runs and no grade is written. Each finished call is saved as
 <out>/<setup>__<...>/<seed>.json; a file that already exists is skipped, so an interrupted pass
 resumes with the same --out. write_summary turns those files into latency.md and latency.json.
@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .http_client import capture_http_calls, connect_ms
+from .http_client import capture_http_calls, connect_ms, warm
 from .models import RunResult, Seed
 from .snapshot import raw_http_call_to_dict
 
@@ -28,6 +28,7 @@ class Setup:
     label: str  # "<vendor>/<config>"
     run: Runner
     config: dict[str, Any]
+    warm_url: str | None  # the vendor's base URL; None when the adapter declares no host
 
 
 def _seed_path(out: Path, label: str, seed: Seed) -> Path:
@@ -61,7 +62,8 @@ def run_pass(seeds: Sequence[Seed], setups: Sequence[Setup], k: int, out: Path) 
         if not pending:
             print(f"[{setup.label}] done already, skipping")
             continue
-        setup.run(pending[0], k, setup.config)  # untimed warm-up: opens this setup's connection
+        if setup.warm_url:
+            warm(setup.warm_url)  # opens this setup's connection; sends no request and is not timed
         for seed in pending:
             rec = _timed_call(setup, seed, k)
             path = _seed_path(out, setup.label, seed)

@@ -9,7 +9,7 @@ Pagination: PredictLeads serves a fixed ~20 rows/page and its similar-companies
 graph is small (`meta.count` ~25-30). The spec runner makes the page-1 call; for
 `use_paging` setups this hook continues from page 2 until we have k candidates,
 a page comes back empty, `meta.count` is drained, or a 10-page safety bound is
-hit. Additional-page latency is not folded into latency_ms.
+hit. Additional-page latency is folded into latency_ms.
 
 Ranks are intentionally NOT renumbered here.
 """
@@ -110,7 +110,8 @@ def jsonapi_resolve(raw_items: list[Any], ctx: dict[str, Any]) -> list[Candidate
     base = f"{spec.base_url}/api/v3/companies/{dom_enc}/similar_companies"
     page = 2
     while page <= _MAX_PAGES:
-        status, pl, _ = http_request("GET", f"{base}?page={page}&per_page={k}", headers=headers)
+        status, pl, elapsed_ms = http_request("GET", f"{base}?page={page}&per_page={k}", headers=headers)
+        ctx["extra_latency_ms"] += elapsed_ms
         if status >= 300 or not isinstance(pl, dict):
             break  # keep what we already paginated
         candidates.extend(_rows_to_candidates(pl, seed_domain_lower))

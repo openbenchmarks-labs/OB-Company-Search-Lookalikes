@@ -309,6 +309,7 @@ def run_from_spec(spec: VendorSpec, seed: Seed, k: int, config: dict[str, Any]) 
     vars = _base_vars(seed, k, config)
     ctx: dict[str, Any] = {
         "seed": seed, "k": k, "config": config, "spec": spec, "env": env, "vars": vars,
+        "extra_latency_ms": 0,
     }
 
     try:
@@ -370,7 +371,7 @@ def run_from_spec(spec: VendorSpec, seed: Seed, k: int, config: dict[str, Any]) 
         config_name=config["name"],
         config=_build_out_config(config, spec, vars["_audit"], payload, success=True),
         candidates=take_top(candidates, k),
-        latency_ms=elapsed_ms,
+        latency_ms=elapsed_ms + ctx["extra_latency_ms"],
         cost_usd=compute_cost(spec, sent_count, k),
         error=None,
         requested_k=k,

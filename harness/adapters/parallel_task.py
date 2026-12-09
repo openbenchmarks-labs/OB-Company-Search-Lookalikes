@@ -164,8 +164,10 @@ def run_task(tool: ToolConfig, seed: Seed, k: int, config: dict[str, Any]) -> Ru
                                           body=build_request(seed, k, config), timeout=60)
     min_items_rejected = None
     if not resumed and config.get("count_in_schema") and _create_rejected(status, payload):
-        # minItems is listed as unsupported; send the same run without it and record why.
+        # minItems is listed as unsupported; send the same run without it and record why. The rejected create was our
+        # request, so the clock starts again at the create Parallel accepts.
         min_items_rejected = f"HTTP {status}: {str(payload)[:300]}"
+        started, setup_before = time.monotonic(), connect_ms()
         status, payload, _ = http_request("POST", f"{BASE_URL}/v1/tasks/runs", headers=headers,
                                           body=build_request(seed, k, config, min_items=False), timeout=60)
     if _create_rejected(status, payload):
@@ -176,7 +178,9 @@ def run_task(tool: ToolConfig, seed: Seed, k: int, config: dict[str, Any]) -> Ru
     run_id = payload["run_id"]
     status, result = 408, {"detail": "not fetched"}
     poll_errors: list[str] = []
+    ours_ms = 0.0  # each dropped result call and the pause after it: a failed try of ours, left out like any other
     while True:
+        poll_started = time.monotonic()
         try:
             status, result, _ = http_request(
                 "GET", f"{BASE_URL}/v1/tasks/runs/{run_id}/result?timeout={RESULT_WAIT_SEC}",
@@ -185,16 +189,22 @@ def run_task(tool: ToolConfig, seed: Seed, k: int, config: dict[str, Any]) -> Ru
             poll_errors.append(f"{type(exc).__name__}: {exc}")
             status, result = 408, {"detail": "result call failed", "errors": poll_errors[-3:]}
             time.sleep(RESULT_RETRY_PAUSE_SEC)
+            ours_ms += (time.monotonic() - poll_started) * 1000
         if _still_active(status, result):
             status = 408
         if status != 408 or time.monotonic() - started > MAX_WAIT_SEC:
             break
 
-    elapsed_ms = int((time.monotonic() - started) * 1000 - (connect_ms() - setup_before))
-    if resumed and isinstance(result, dict) and _run_seconds(result) is not None:
-        # The wall clock started after the run did; the run's own timestamps give its latency.
-        elapsed_ms = int(_run_seconds(result) * 1000)
-    out_config = {**config, "run_id": run_id, **({"resumed_run": True} if resumed else {}),
+    wall_ms = int((time.monotonic() - started) * 1000 - (connect_ms() - setup_before))
+    # Our clock, like every other setup's: from the accepted create to the reply carrying the finished result, without
+    # connection setup or our failed result calls. Parallel's own run time is kept beside it as a check. A resumed run
+    # starts our clock after the run began, so its basis says so.
+    elapsed_ms = int(wall_ms - ours_ms)
+    run_seconds = _run_seconds(result) if isinstance(result, dict) else None
+    out_config = {**config, "run_id": run_id, "wall_ms": wall_ms,
+                  "latency_basis": "harness_resumed" if resumed else "harness",
+                  "vendor_clock_ms": None if run_seconds is None else int(run_seconds * 1000),
+                  **({"resumed_run": True} if resumed else {}),
                   **({"min_items_rejected": min_items_rejected} if min_items_rejected else {}),
                   **({"result_poll_errors": poll_errors} if poll_errors else {})}
     if status >= 300 or not isinstance(result, dict):

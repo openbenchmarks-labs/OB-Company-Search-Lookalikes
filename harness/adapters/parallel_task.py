@@ -37,7 +37,8 @@ from typing import Any
 
 from ..http_client import connect_ms, http_request, require_env
 from ..models import Candidate, RunResult, Seed, take_top
-from ..spec_runner import _normalized_domain, _without_duplicates, _without_seed
+from ..spec_runner import _without_duplicates, _without_seed
+from .model_only import normalize_domain
 from ..tool_specs import ToolConfig, load_tool
 
 BASE_URL = "https://api.parallel.ai"
@@ -219,7 +220,7 @@ def run_task(tool: ToolConfig, seed: Seed, k: int, config: dict[str, Any]) -> Ru
     listed = [
         Candidate(
             name=str(row.get("name") or "").strip(),
-            domain=_normalized_domain(row.get("domain")),
+            domain=normalize_domain(row.get("domain")),
             description=(str(row.get("description") or "").strip() or None),
             extra={"basis_citations": cites.get(i, [])[:5]},
         )

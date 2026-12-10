@@ -17,6 +17,7 @@ One file per tool. Each sends the tool's request for one seed and turns the repl
 - `parallel_task_pro.py` — The same task as `parallel_task_core.py` on the pro processor.
 - `predictleads.py` — PredictLeads similar companies; returns about 25 companies.
 - `seltz.py` — Seltz company search; reads each company out of a Markdown page.
+- `seltz_agent.py` — Seltz Agent API: one research run per seed at max effort, returning up to K companies.
 - `seltz_companies_base.py` — The `seltz` request on Seltz's base tier.
 - `seltz_web_pro.py` — Seltz web search on the pro tier; a company profile is read like `seltz`, a plain web page counts as its own site.
 - `zoominfo.py` — ZoomInfo similar companies through the `gtm` command-line tool, with the seed found by its website; returns at most 25.

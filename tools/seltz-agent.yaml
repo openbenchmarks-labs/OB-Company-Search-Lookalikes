@@ -1,0 +1,12 @@
+tool: seltz-agent
+name: Seltz Agent
+# One agent run per seed at a pinned effort. List price per run depends on the effort
+# (low $0.25, medium $0.50, high $1.00, max $2.00); the adapter records the price for the
+# setup's effort. The figure below is the max-effort price.
+pricing:
+  mode: per_call
+  usd: 2.00
+  source: "https://docs.seltz.ai/pricing"
+setups:
+  max:
+    effort: max

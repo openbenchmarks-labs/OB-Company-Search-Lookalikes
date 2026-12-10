@@ -106,10 +106,22 @@ def _judge_concurrency() -> int:
 # for a seed regardless of which vendor returned it or how much metadata that
 # vendor attached — removing a vendor-verbosity bias as well as cost.
 # Disable with LOOKALIKE_JUDGE_NO_CACHE=1 (e.g. to measure judge variance).
+#
+# The cache is also kept on disk (data/judge-cache/verdicts.jsonl, one verdict
+# per line), so it holds across runs: a tool run on its own, a resumed run or a
+# rejudge reuses the verdict an earlier run gave the same company for the same
+# seed, instead of judging it again and possibly disagreeing. The key includes a
+# hash of the system prompt (rubric + seed block), so editing the rubric or a
+# seed's anchor / capabilities never reuses a stale verdict. Only successful
+# verdicts are stored; a failed judge call is never cached. Point
+# LOOKALIKE_JUDGE_CACHE_FILE elsewhere, or set it to "none" to keep the cache in
+# memory only.
 
 # key -> (relevant, rationale, anchor_match, capabilities_matched)
-_VERDICT_CACHE: dict[tuple[str, str, str, str], tuple[bool, str, bool, tuple[str, ...]]] = {}
+_VERDICT_CACHE: dict[tuple[str, str, str, str, str], tuple[bool, str, bool, tuple[str, ...]]] = {}
 _VERDICT_CACHE_LOCK = threading.Lock()
+_VERDICT_CACHE_LOADED = False
+_DEFAULT_CACHE_FILE = ROOT / "data" / "judge-cache" / "verdicts.jsonl"
 
 
 def _cache_enabled() -> bool:
@@ -126,9 +138,67 @@ def _candidate_cache_key(candidate: Candidate) -> str | None:
     return f"name:{name}" if name else None
 
 
+def _cache_file() -> Path | None:
+    value = os.environ.get("LOOKALIKE_JUDGE_CACHE_FILE")
+    if value is None:
+        return _DEFAULT_CACHE_FILE
+    return None if value.strip().lower() in ("", "none", "0") else Path(value)
+
+
+def _load_verdict_cache_locked() -> None:
+    """Read the on-disk cache into memory once per process. Caller holds the lock."""
+    global _VERDICT_CACHE_LOADED
+    if _VERDICT_CACHE_LOADED:
+        return
+    _VERDICT_CACHE_LOADED = True
+    path = _cache_file()
+    if path is None or not path.exists():
+        return
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                r = json.loads(line)
+                key = (r["judge"], r["prompt_version"], r["seed"], r["system_sha"], r["candidate"])
+                _VERDICT_CACHE[key] = (
+                    bool(r["relevant"]), r.get("rationale") or "", bool(r.get("anchor_match", True)),
+                    tuple(r.get("capabilities_matched") or ()),
+                )
+            except (ValueError, KeyError, TypeError):
+                continue  # a torn last line from an interrupted run
+
+
+def _cache_get(key: tuple[str, str, str, str, str]) -> tuple[bool, str, bool, tuple[str, ...]] | None:
+    with _VERDICT_CACHE_LOCK:
+        _load_verdict_cache_locked()
+        return _VERDICT_CACHE.get(key)
+
+
+def _cache_put(key: tuple[str, str, str, str, str], value: tuple[bool, str, bool, tuple[str, ...]]) -> None:
+    with _VERDICT_CACHE_LOCK:
+        _load_verdict_cache_locked()
+        _VERDICT_CACHE[key] = value
+        path = _cache_file()
+        if path is None:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        judge, prompt_version, seed, system_sha, candidate = key
+        relevant, rationale, anchor_match, caps = value
+        line = json.dumps({
+            "judge": judge, "prompt_version": prompt_version, "seed": seed, "system_sha": system_sha,
+            "candidate": candidate, "relevant": relevant, "rationale": rationale,
+            "anchor_match": anchor_match, "capabilities_matched": list(caps), "at": now_iso(),
+        }, ensure_ascii=False)
+        # One write per line in append mode, so concurrent runs interleave whole lines.
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+
+
 def clear_verdict_cache() -> None:
+    """Empty the in-memory cache (the file on disk is left alone)."""
+    global _VERDICT_CACHE_LOADED
     with _VERDICT_CACHE_LOCK:
         _VERDICT_CACHE.clear()
+        _VERDICT_CACHE_LOADED = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -522,9 +592,9 @@ DISQUALIFIERS (set `disqualifier` to the strongest that applies; else "none"):
   - duplicate: the seed itself, or a near-duplicate/parody entry.
 
 CATEGORY GUIDANCE (the seed's category is given):
-  - b2b-saas / devtools: match on product category + buyer; ignore horizontal giants unless truly comparable.
-  - ecommerce: match commerce-infrastructure peers, not the merchants who buy them.
-  - healthtech: match care-model peers, not the hospitals/insurers they sell into.
+  - b2b-saas / devtools: match on product category + buyer (e.g. support tooling ≠ generic CRM); ignore horizontal giants unless truly comparable.
+  - ecommerce: match DTC infra peers (SMS, subscriptions, retention), not the merchants who buy them.
+  - healthtech: match care-model peers (digital MSK, value-based primary care), not hospitals/insurers they sell into.
   - home-services / trades: distinguish vertical SaaS for contractors from the contractors themselves; match like-for-like.
   - real-estate: match operator/manager peers at comparable portfolio scale.
 
@@ -576,11 +646,16 @@ class Judge:
     def _schema(self) -> type[BaseModel]:
         return JudgeVerdictV2 if self.prompt_version == "v2" else JudgeVerdict
 
-    def _cache_key(self, seed: Seed, candidate: Candidate) -> tuple[str, str, str, str] | None:
+    def _cache_key(
+        self, seed: Seed, candidate: Candidate, messages: list[dict[str, str]]
+    ) -> tuple[str, str, str, str, str] | None:
         ck = _candidate_cache_key(candidate)
         if ck is None:
             return None
-        return (self.model, self.prompt_version, seed.seed_slug, ck)
+        # The system message is the rubric plus the seed block, identical for every candidate
+        # of a seed; hashing it ties the verdict to the exact rubric and seed definition.
+        system_sha = hashlib.sha256(messages[0]["content"].encode("utf-8")).hexdigest()[:16]
+        return (self.model, self.prompt_version, seed.seed_slug, system_sha, ck)
 
     def score_candidate(self, seed: Seed, candidate: Candidate) -> JudgedCandidate:
         if self.mock:
@@ -606,10 +681,9 @@ class Judge:
 
         # Verdict cache — the same (judge, prompt, seed, candidate) pair is
         # returned by multiple configs and vendors; judge it once.
-        key = self._cache_key(seed, candidate) if _cache_enabled() else None
+        key = self._cache_key(seed, candidate, messages) if _cache_enabled() else None
         if key is not None:
-            with _VERDICT_CACHE_LOCK:
-                hit = _VERDICT_CACHE.get(key)
+            hit = _cache_get(key)
             if hit is not None:
                 relevant, rationale, anchor_match, caps = hit
                 payload = {
@@ -665,8 +739,7 @@ class Judge:
             relevant, caps = _apply_gate(verdict, seed)
             anchor_match = bool(getattr(verdict, "anchor_match", True))
             if key is not None:
-                with _VERDICT_CACHE_LOCK:
-                    _VERDICT_CACHE[key] = (relevant, rationale, anchor_match, tuple(caps))
+                _cache_put(key, (relevant, rationale, anchor_match, tuple(caps)))
             return JudgedCandidate(
                 candidate=candidate,
                 relevant=relevant,

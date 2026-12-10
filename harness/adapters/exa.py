@@ -15,7 +15,26 @@ from ..tool_specs import build_spec
 AGGREGATOR_HOSTS = {
     "linkedin.com", "tracxn.com", "platform.tracxn.com", "crunchbase.com",
     "wikipedia.org", "en.wikipedia.org", "bloomberg.com", "pitchbook.com",
+    # Exa's own company library pages (exa.ai/library/organization/<id>): the entity carries no
+    # website, so the row keeps its name and has no domain, like a LinkedIn profile.
+    "exa.ai",
 }
+
+
+def _host(url: str) -> str:
+    """Bare lowercase host of a result URL. Tolerates a doubled scheme such as
+    https://https/acme.com, which some results carry, so the host is acme.com and not https."""
+    rest = url.strip()
+    while True:
+        lowered = rest.lower()
+        for prefix in ("https://", "http://", "https/", "http/"):
+            if lowered.startswith(prefix):
+                rest = rest[len(prefix):]
+                break
+        else:
+            break
+    host = rest.split("/")[0].split("?")[0].lower()
+    return host[4:] if host.startswith("www.") else host
 
 
 def company_query(ctx: dict[str, Any]) -> None:
@@ -65,8 +84,7 @@ def dedupe_by_domain(raw_items: list[Any], ctx: dict[str, Any]) -> list[Candidat
         u = r.get("url") or ""
         if not isinstance(u, str) or not u:
             continue
-        host = u.replace("https://", "").replace("http://", "").split("/")[0].lower()
-        host = host[4:] if host.startswith("www.") else host
+        host = _host(u)
         if not host:
             continue
         is_aggregator = any(host == item or host.endswith("." + item) for item in AGGREGATOR_HOSTS)

@@ -33,15 +33,45 @@ def _normalized_domain(value: str | None) -> str | None:
     return value.lower().removeprefix("https://").removeprefix("http://").split("/")[0].removeprefix("www.")
 
 
+# Public suffixes with two labels, so `jobs.acme.co.uk` resolves to `acme.co.uk`, not `co.uk`.
+_TWO_LEVEL_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "com.au", "co.jp", "com.br", "co.in", "com.cn", "co.kr",
+                       "com.sg", "co.nz", "com.mx", "co.za", "com.tr", "com.hk", "com.tw", "co.id", "com.ar"}
+# Shared hosts where every customer gets a subdomain: a seed there owns only its own subdomain.
+_SHARED_HOSTS = {"myshopify.com", "github.io", "wixsite.com", "webflow.io", "vercel.app", "netlify.app",
+                 "herokuapp.com", "blogspot.com", "wordpress.com", "squarespace.com", "notion.site"}
+
+
+def _registrable_domain(host: str) -> str:
+    parts = host.split(".")
+    if len(parts) >= 3 and ".".join(parts[-2:]) in _TWO_LEVEL_SUFFIXES:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def _seed_site(seed_domain: str) -> str:
+    """The domain whose subdomains all belong to the seed: its registrable domain, or the seed's own
+    host when the seed sits on a shared host (acme.myshopify.com owns only itself)."""
+    base = _registrable_domain(seed_domain)
+    return seed_domain if base in _SHARED_HOSTS else base
+
+
+def _is_seed_domain(domain: str | None, seed_site: str | None) -> bool:
+    """The seed's site or any subdomain of it (careers.acme.com for acme.com). A sister domain
+    such as acme.co.uk for acme.com is a different site and is not matched."""
+    return bool(domain and seed_site and (domain == seed_site or domain.endswith("." + seed_site)))
+
+
 def _without_seed(candidates: list[Candidate], seed: Seed) -> list[Candidate]:
-    """Exclude the seed itself, then re-rank the remaining candidates."""
+    """Exclude the seed itself, including its subdomains, then re-rank the remaining candidates."""
     seed_domain = _normalized_domain(seed.seed_domain)
+    seed_site = _seed_site(seed_domain) if seed_domain else None
     seed_name = seed.seed_name.casefold().strip()
     out = [
         candidate
         for candidate in candidates
         if not (
-            (seed_domain and _normalized_domain(candidate.domain) == seed_domain)
+            _is_seed_domain(_normalized_domain(candidate.domain), seed_site)
+            or (seed_domain and _normalized_domain(candidate.domain) == seed_domain)
             or (not candidate.domain and candidate.name.casefold().strip() == seed_name)
         )
     ]

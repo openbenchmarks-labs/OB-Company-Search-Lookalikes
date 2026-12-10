@@ -31,6 +31,8 @@ from . import (
     parallel_task_core,
     predictleads,
     seltz,
+    seltz_companies_base,
+    seltz_web_pro,
     zoominfo,
 )
 
@@ -43,6 +45,8 @@ REGISTRY = {
     parallel.VENDOR_SLUG: parallel,
     predictleads.VENDOR_SLUG: predictleads,
     seltz.VENDOR_SLUG: seltz,
+    seltz_companies_base.VENDOR_SLUG: seltz_companies_base,
+    seltz_web_pro.VENDOR_SLUG: seltz_web_pro,
     zoominfo.VENDOR_SLUG: zoominfo,
     companyenrich.VENDOR_SLUG: companyenrich,
     parallel_task.VENDOR_SLUG: parallel_task,

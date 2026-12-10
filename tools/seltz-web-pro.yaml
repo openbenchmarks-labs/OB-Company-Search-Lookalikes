@@ -1,0 +1,9 @@
+tool: seltz-web-pro
+name: Seltz Search (web, pro)
+# The `seltz` query sent with scope: web on the pro tier.
+pricing:
+  mode: per_call
+  usd: 0.005
+  source: "https://docs.seltz.ai/pricing ($5 / 1,000 requests, pro tier)"
+setups:
+  anchor_capabilities_query: {}

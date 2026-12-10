@@ -1,0 +1,9 @@
+tool: seltz-companies-base
+name: Seltz Search (companies, base)
+# The `seltz` setup sent with tier: base, Seltz's latency-oriented tier.
+pricing:
+  mode: per_call
+  usd: 0.003
+  source: "https://docs.seltz.ai/pricing ($3 / 1,000 requests, base tier)"
+setups:
+  anchor_capabilities_query: {}

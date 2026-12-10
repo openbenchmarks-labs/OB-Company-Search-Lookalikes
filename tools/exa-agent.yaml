@@ -1,0 +1,11 @@
+tool: exa-agent
+name: Exa Agent API
+# One agent run per seed at a pinned effort ("auto" is metered up to $5 a run).
+# List price per run at medium effort; the cell records what Exa billed when the reply carries it.
+pricing:
+  mode: per_call
+  usd: 0.10
+  source: "https://docs.exa.ai/reference/agent-api"
+setups:
+  medium:
+    effort: medium

@@ -23,6 +23,7 @@ from . import (
     cufinder,
     discolike,
     exa,
+    exa_agent,
     extruct,
     model_only,
     ocean,
@@ -47,6 +48,7 @@ REGISTRY = {
     companyenrich.VENDOR_SLUG: companyenrich,
     parallel_task.VENDOR_SLUG: parallel_task,
     parallel_task_core.VENDOR_SLUG: parallel_task_core,
+    exa_agent.VENDOR_SLUG: exa_agent,
     # Model-only baselines: one entry per model (see model_only.MODEL_VENDORS).
     **model_only.RUNNERS,
 }

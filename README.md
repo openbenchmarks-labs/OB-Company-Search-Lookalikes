@@ -19,9 +19,9 @@ For each seed company, every tool returns an ordered list of candidate lookalike
 
 ## Tools evaluated
 
-16 tools configured in [`tools/`](tools/README.md): 13 APIs and three model-only baselines. Lusha is configured but not scored, because its lookalike endpoint needs at least five seed companies per request.
+17 tools configured in [`tools/`](tools/README.md): 14 APIs and three model-only baselines. Lusha is configured but not scored, because its lookalike endpoint needs at least five seed companies per request.
 
-`companyenrich`, `cufinder`, `discolike`, `exa`, `extruct`, `lusha`, `ocean`, `parallel`, `parallel-task`, `parallel-task-core`, `predictleads`, `seltz`, `zoominfo`
+`companyenrich`, `cufinder`, `discolike`, `exa`, `exa-agent`, `extruct`, `lusha`, `ocean`, `parallel`, `parallel-task`, `parallel-task-core`, `predictleads`, `seltz`, `zoominfo`
 
 Model-only baselines (a model answers from its own knowledge, with no web access): `model-only-gpt-5.6-sol`, `model-only-claude-opus-5-5`, `model-only-kimi-k3`
 

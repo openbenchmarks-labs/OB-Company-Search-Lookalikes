@@ -2,7 +2,9 @@
 # different ZoomInfo product. This board's saved results key on this one.
 tool: zoominfo-lookalike
 name: ZoomInfo
+# The enrich lookup that finds the seed by its website spends ZoomInfo data
+# credits; the similar call is free.
 pricing:
   mode: none
 setups:
-  native_similar_by_name: {}
+  native_similar_by_domain: {}

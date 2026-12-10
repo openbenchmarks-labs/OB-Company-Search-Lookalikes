@@ -17,4 +17,4 @@ One file per tool. Each sends the tool's request for one seed and turns the repl
 - `parallel_task_pro.py` — The same task as `parallel_task_core.py` on the pro processor.
 - `predictleads.py` — PredictLeads similar companies; returns about 25 companies.
 - `seltz.py` — Seltz company search; reads each company out of a Markdown page.
-- `zoominfo.py` — ZoomInfo similar companies through the `gtm` command-line tool; returns at most 25.
+- `zoominfo.py` — ZoomInfo similar companies through the `gtm` command-line tool, with the seed found by its website; returns at most 25.

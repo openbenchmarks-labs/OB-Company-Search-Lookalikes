@@ -16,7 +16,8 @@ whose descriptions come from a company database.
 
 Each list item's citations (from the run's `basis`) are kept on the candidate for the audit trail.
 
-`parallel_task_core.py` is the same task on the core processor with the count in the schema.
+`parallel_task_core.py` is the same task on the core processor with the count in the schema;
+`parallel_task_pro.py` is that request on the pro processor.
 
 Three API behaviours are handled here:
   - A schema rejection on create has arrived both as an error status and as HTTP 200 with an

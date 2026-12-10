@@ -1,0 +1,11 @@
+tool: parallel-task-pro
+name: Parallel Task API (pro, count in schema)
+# One task run per seed. List price per completed run on the pro processor.
+pricing:
+  mode: per_call
+  usd: 0.10
+  source: "https://docs.parallel.ai/getting-started/pricing"
+setups:
+  pro-count:
+    processor: pro
+    count_in_schema: true

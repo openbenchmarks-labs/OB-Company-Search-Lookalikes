@@ -19,9 +19,9 @@ For each seed company, every tool returns an ordered list of candidate lookalike
 
 ## Tools evaluated
 
-16 tools configured in [`tools/`](tools/README.md): 13 APIs and three model-only baselines. Lusha is configured but not scored, because its lookalike endpoint needs at least five seed companies per request.
+17 tools configured in [`tools/`](tools/README.md): 14 APIs and three model-only baselines. Lusha is configured but not scored, because its lookalike endpoint needs at least five seed companies per request.
 
-`companyenrich`, `cufinder`, `discolike`, `exa`, `extruct`, `lusha`, `ocean`, `parallel`, `parallel-task`, `parallel-task-core`, `predictleads`, `seltz`, `zoominfo`
+`companyenrich`, `cufinder`, `discolike`, `exa`, `extruct`, `lusha`, `ocean`, `parallel`, `parallel-task`, `parallel-task-core`, `parallel-task-pro`, `predictleads`, `seltz`, `zoominfo`
 
 Model-only baselines (a model answers from its own knowledge, with no web access): `model-only-gpt-5.6-sol`, `model-only-claude-opus-5-5`, `model-only-kimi-k3`
 
@@ -41,7 +41,7 @@ See [`data/README.md`](data/README.md) for the `latest-lookalike.json` schema an
 
 - [`data/`](data/README.md): Schema for `latest-lookalike.json` and run output layout (no seed files committed).
 - [`harness/`](harness/README.md): CLI runner (`harness/run.py`), re-judge CLI (`harness/rejudge.py`) and per-tool API adapters.
-- [`tools/`](tools/README.md): One `<tool>.yaml` config per vendor with setups and pricing (16 tools).
+- [`tools/`](tools/README.md): One `<tool>.yaml` config per vendor with setups and pricing (17 tools).
 - [`judge/`](judge/README.md): Three-model judge panel, precision/ranking metrics, and leaderboard builder.
 - [`benchmark.yaml`](benchmark.yaml): Benchmark contract, scope, and refresh cadence.
 - [`AGENTS.md`](AGENTS.md): Entry guide for coding agents.

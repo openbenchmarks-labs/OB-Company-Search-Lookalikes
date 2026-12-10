@@ -16,4 +16,5 @@ One file per tool. Each sends the tool's request for one seed and turns the repl
 - `parallel_task_core.py` — Parallel Task API on the core processor, with the count in the output schema.
 - `predictleads.py` — PredictLeads similar companies; returns about 25 companies.
 - `seltz.py` — Seltz company search; reads each company out of a Markdown page.
+- `seltz_agent.py` — Seltz Agent API: one research run per seed at max effort, returning up to K companies.
 - `zoominfo.py` — ZoomInfo similar companies through the `gtm` command-line tool; returns at most 25.

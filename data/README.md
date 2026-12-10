@@ -21,3 +21,5 @@ No seed companies or run outputs are committed to this folder.
 | `leaderboard` | array | Aggregated board rows per tool, rebuilt after each run. |
 
 Per-cell details are written to `data/lookalike-runs/<dataset>/<seed>/<tool>.json`, with sanitized request and judge logs in `<tool>.raw.json` beside it.
+
+Judge verdicts are cached in `data/judge-cache/verdicts.jsonl` (gitignored), keyed on judge model, prompt version, seed, a hash of the system prompt, and candidate, so reruns and rejudges reuse them. Delete the file, or set `LOOKALIKE_JUDGE_NO_CACHE=1`, to judge again from scratch.

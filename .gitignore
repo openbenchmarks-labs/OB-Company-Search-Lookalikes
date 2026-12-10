@@ -13,6 +13,7 @@ venv/
 # Seed set and run outputs — the published seed set stays private
 data/latest-lookalike.json
 data/lookalike-runs/
+data/judge-cache/
 
 # Editor / OS
 .DS_Store

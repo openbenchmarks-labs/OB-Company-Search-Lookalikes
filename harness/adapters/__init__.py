@@ -29,6 +29,7 @@ from . import (
     parallel,
     parallel_task,
     parallel_task_core,
+    parallel_task_pro,
     predictleads,
     seltz,
     zoominfo,
@@ -47,6 +48,7 @@ REGISTRY = {
     companyenrich.VENDOR_SLUG: companyenrich,
     parallel_task.VENDOR_SLUG: parallel_task,
     parallel_task_core.VENDOR_SLUG: parallel_task_core,
+    parallel_task_pro.VENDOR_SLUG: parallel_task_pro,
     # Model-only baselines: one entry per model (see model_only.MODEL_VENDORS).
     **model_only.RUNNERS,
 }

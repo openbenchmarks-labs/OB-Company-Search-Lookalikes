@@ -32,6 +32,7 @@ from . import (
     parallel_task_pro,
     predictleads,
     seltz,
+    startupseeker,
     zoominfo,
 )
 
@@ -44,6 +45,7 @@ REGISTRY = {
     parallel.VENDOR_SLUG: parallel,
     predictleads.VENDOR_SLUG: predictleads,
     seltz.VENDOR_SLUG: seltz,
+    startupseeker.VENDOR_SLUG: startupseeker,
     zoominfo.VENDOR_SLUG: zoominfo,
     companyenrich.VENDOR_SLUG: companyenrich,
     parallel_task.VENDOR_SLUG: parallel_task,

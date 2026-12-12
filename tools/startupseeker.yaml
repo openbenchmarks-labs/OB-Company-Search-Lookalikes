@@ -1,0 +1,10 @@
+tool: startupseeker
+name: StartupSeeker
+# A lookalike search uses 3 credits of the free 50,000-credit weekly
+# allowance. Credits are usage limits and cannot be purchased.
+pricing:
+  mode: per_call
+  usd: 0
+  source: "https://startup-seeker.com/api-docs/all#pricing-and-limits"
+setups:
+  native_similar_by_domain: {}

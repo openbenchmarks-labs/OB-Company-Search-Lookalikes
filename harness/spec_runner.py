@@ -305,11 +305,14 @@ def _build_out_config(
 def compute_cost(spec: VendorSpec, sent: int, depth: int) -> float | None:
     """List price of one call: the flat fee plus the per-row fee on the rows the vendor sent,
     capped at the depth asked for. Rows sent include the seed and any duplicates, which the
-    board removes before scoring but the vendor still bills."""
+    board removes before scoring but the vendor still bills. A vendor that bills on the rows
+    requested (Exa) is charged for the depth asked for, and rows the flat fee covers
+    (`included_results`) are not charged again."""
     cost = spec.cost
     if cost.mode == "none":
         return None
-    billable = min(max(sent, 0), depth)
+    rows = depth if cost.billed_on == "requested" else min(max(sent, 0), depth)
+    billable = max(rows - cost.included_results, 0)
     flat = cost.usd if cost.mode in ("per_call", "list") else 0.0
     per = cost.per_result_usd if cost.mode in ("per_result", "list") else 0.0
     return round((flat or 0.0) + (per or 0.0) * billable, 6)

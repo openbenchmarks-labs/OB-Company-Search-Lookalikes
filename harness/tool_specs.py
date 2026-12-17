@@ -27,11 +27,15 @@ Hook = Optional[Callable[..., Any]]
 class CostSpec(BaseModel):
     """List price of one call. `per_call` is a flat fee per request; `per_result` is a fee per
     row the tool sends (seed and duplicates included, since that is what it bills for), capped
-    at the depth asked for; `list` is both. `source` says where the rate comes from."""
+    at the depth asked for; `list` is both. `included_results` rows are covered by the flat fee,
+    and `billed_on: requested` bills rows on the depth asked for instead of the rows sent.
+    `source` says where the rate comes from."""
     model_config = ConfigDict(extra="forbid")
     mode: str = "none"  # none | per_call | per_result | list
     usd: Optional[float] = None             # flat fee per request (per_call, list)
     per_result_usd: Optional[float] = None  # fee per row sent (per_result, list)
+    included_results: int = 0               # rows the flat fee already covers (list)
+    billed_on: str = "sent"                 # sent | requested: what the per-row fee counts
     source: Optional[str] = None
 
     @model_validator(mode="after")
@@ -44,6 +48,10 @@ class CostSpec(BaseModel):
             raise ValueError("cost.per_result_usd is required for per_result")
         if self.mode == "list" and (self.usd is None or self.per_result_usd is None):
             raise ValueError("cost.usd and cost.per_result_usd are required for list")
+        if self.billed_on not in ("sent", "requested"):
+            raise ValueError(f"cost.billed_on must be sent|requested, got {self.billed_on!r}")
+        if self.included_results < 0:
+            raise ValueError("cost.included_results must be 0 or more")
         return self
 
 

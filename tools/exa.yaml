@@ -1,8 +1,13 @@
 tool: exa
 name: Exa
+# /search: $7 / 1,000 requests covers up to 10 results; each result above 10
+# adds $1 / 1,000, counted on numResults requested. $0.007 for 10, $0.097 for 100.
 pricing:
-  mode: per_call
-  usd: 0.097
+  mode: list
+  usd: 0.007
+  per_result_usd: 0.001
+  included_results: 10
+  billed_on: requested
   source: "https://exa.ai/pricing?tab=api"
 setups:
   seed_first:

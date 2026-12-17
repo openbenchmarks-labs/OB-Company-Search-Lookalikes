@@ -1,8 +1,4 @@
-"""Seltz company search on the base tier.
-
-The `seltz` setup with `tier: base` (Seltz's latency-oriented tier) in the request. Same query,
-scope and parsing as `seltz.py`.
-"""
+"""Seltz companies scope on the base tier: same request and parsing as `seltz`, plus tier=base."""
 from __future__ import annotations
 
 from typing import Any
@@ -20,12 +16,7 @@ SPEC = build_spec("seltz-companies-base", {
     "request": {
         "method": "POST",
         "path": "/search",
-        "body": {
-            "query": "$query",          # composed from the seed's anchor + capabilities (build_query)
-            "scope": "companies",       # Seltz's companies vertical, as the `seltz` setup
-            "tier": "base",             # the latency-oriented tier
-            "max_results": "$k",        # benchmark depth (K=100)
-        },
+        "body": {"query": "$query", "scope": "companies", "tier": "base", "max_results": "$k"},
     },
     "response": {"candidates_path": ["documents"]},
     "hooks": {"build_request": build_query, "transform_candidates": parse_companies},

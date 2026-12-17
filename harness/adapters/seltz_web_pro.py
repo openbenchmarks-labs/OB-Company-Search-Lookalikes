@@ -1,12 +1,8 @@
-"""Seltz web search on the pro tier.
+"""Seltz web scope on the pro tier.
 
-The same query as the `seltz` setup (anchor + capabilities), sent with `scope: web` instead of
-`companies`. The web scope returns company profiles and plain web pages together. A profile is
-read like the companies scope (`seltz.parse_companies`). A plain page's company is the page's
-own site: name and domain are the registrable domain of the page URL, and the description is
-the page title plus its first prose. Pages on profile sites (LinkedIn, Crunchbase, ...) carry no
-company of their own and are skipped. The spec runner then removes the seed and keeps the first
-of several pages from one site.
+The web scope mixes company profiles (parsed like the companies scope) with plain web pages.
+A plain page's company is the page's own site: name and domain are the registrable domain of
+the page URL, description is the page title plus its first prose. Aggregator pages are skipped.
 """
 from __future__ import annotations
 
@@ -17,7 +13,6 @@ from ..spec_runner import run_from_spec
 from ..tool_specs import build_spec
 from .seltz import _details, _host, _name, _section, build_query, parse_companies
 
-# Public suffixes with two labels, so `jobs.acme.co.uk` resolves to `acme.co.uk`, not `co.uk`.
 _TWO_LEVEL_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "com.au", "co.jp", "com.br", "co.in", "com.cn", "co.kr",
                        "com.sg", "co.nz", "com.mx", "co.za", "com.tr", "com.hk", "com.tw", "co.id", "com.ar"}
 
@@ -30,7 +25,6 @@ def _registrable_domain(host: str) -> str:
 
 
 def _page_text(content: str, limit: int = 600) -> str | None:
-    """The first prose of a web page: lines that are not headings, bullets or blank, up to `limit` chars."""
     out: list[str] = []
     size = 0
     for line in content.splitlines():
@@ -46,8 +40,6 @@ def _page_text(content: str, limit: int = 600) -> str | None:
 
 
 def parse_web(raw_items: list[Any], ctx: dict[str, Any]) -> list[Candidate]:
-    """transform_candidates: a company profile is parsed like the companies scope; a plain page
-    becomes its own site."""
     candidates: list[Candidate] = []
     for doc in raw_items:
         if not isinstance(doc, dict):
@@ -65,15 +57,11 @@ def parse_web(raw_items: list[Any], ctx: dict[str, Any]) -> list[Candidate]:
         title = _name(content)
         prose = _page_text(content)
         description = ". ".join(part for part in (title, prose) if part) or None
-        candidates.append(
-            Candidate(
-                name=domain,
-                domain=domain,
-                description=description,
-                extra={"source_url": doc.get("url"), "page_title": title or None,
-                       "published_date": doc.get("published_date")},
-            )
-        )
+        candidates.append(Candidate(
+            name=domain, domain=domain, description=description,
+            extra={"source_url": doc.get("url"), "page_title": title or None,
+                   "published_date": doc.get("published_date")},
+        ))
     return candidates
 
 
@@ -85,12 +73,7 @@ SPEC = build_spec("seltz-web-pro", {
     "request": {
         "method": "POST",
         "path": "/search",
-        "body": {
-            "query": "$query",          # composed from the seed's anchor + capabilities (build_query)
-            "scope": "web",             # web pages, company and people profiles together
-            "tier": "pro",              # the quality-oriented tier (Seltz's default when unset)
-            "max_results": "$k",        # benchmark depth (K=100)
-        },
+        "body": {"query": "$query", "scope": "web", "tier": "pro", "max_results": "$k"},
     },
     "response": {"candidates_path": ["documents"]},
     "hooks": {"build_request": build_query, "transform_candidates": parse_web},

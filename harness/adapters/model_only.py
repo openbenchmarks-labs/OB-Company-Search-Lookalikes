@@ -191,8 +191,10 @@ def endpoint_url(v: "ModelVendor") -> str:
 
 MODEL_VENDORS = (
     # GPT-6.3 Astra is called on api.openai.com with no reasoning setting, so OpenAI's default applies.
+    # OpenAI Standard rates up to 272K input tokens: $8 input / $40 output per million
+    # (developers.openai.com/api/docs/models/gpt-6.3-astra).
     ModelVendor("model-only-gpt-6.3-astra", "GPT-6.3 Astra (model only)", "gpt-6.3-astra", "openai",
-                "https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY", usd_per_m=(10.00, 50.00),
+                "https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY", usd_per_m=(8.00, 40.00),
                 max_tokens=64_000, describe_concurrency=96),
     ModelVendor("model-only-gpt-5.6-sol", "GPT-5.6 Sol (model only)", "gpt-5.6-sol", "openai",
                 AZURE_NEXTGEN_SENTINEL + "/chat/completions", AZURE_NEXTGEN_KEY_ENV, usd_per_m=(4.00, 20.00)),

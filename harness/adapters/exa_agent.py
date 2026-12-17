@@ -11,10 +11,8 @@ Parallel Task API receives (`parallel_task.build_input`). The output schema asks
 companies with name, domain and description, most similar first, bounded with `maxItems` as
 Exa's docs advise. A short list is scored as misses, like any tool that returns fewer than K.
 
-The effort is pinned: the default "auto" is metered up to a $5 per-run ceiling. Fixed-effort
-prices per request (Exa docs, 26 Nov 2026): minimal $0.012, low $0.025, medium $0.10,
-high $0.50, xhigh $1.00. The cell records what Exa billed (`costDollars`), falling back to
-that table.
+The effort is pinned: the default "auto" is metered up to a $5 per-run ceiling. The cell records
+what Exa billed (`costDollars`), falling back to the list price in USD_PER_RUN.
 
 Auth is a bearer token (`Authorization: Bearer <EXA_API_KEY>`), unlike /search, which takes
 `x-api-key`. The raw file records both calls with the header redacted. The run's per-field

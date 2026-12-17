@@ -30,6 +30,7 @@ Model-only baselines (a model answers from its own knowledge, with no web access
 No seed files or run dumps are committed to this repository.
 
 - **Private set:** 285 seed companies. Held out; the published leaderboard is computed on it.
+- **Previous board (2026 Q3):** its 48 seed companies and every judged result are public on openbenchmarks.com.
 - **Validation set:** 74 seed companies, shared with the tools' vendors with per-seed results.
 - **Public sample:** 10 seed companies in the same format, on Hugging Face at [`openbenchmarks/OB-Company-Lookalikes`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Lookalikes), for running the harness yourself.
 

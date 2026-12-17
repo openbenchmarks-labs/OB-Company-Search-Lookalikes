@@ -5,6 +5,7 @@ No seed companies or run outputs are committed to this folder.
 ## Seed sets
 
 - **Private set:** 285 seed companies, held out; the published leaderboard is computed on it.
+- **Previous board (2026 Q3):** its 48 seed companies and every judged result are public on openbenchmarks.com.
 - **Validation set:** 74 seed companies, shared with the tools' vendors with per-seed results.
 - **Public sample:** 10 seed companies in the same format, on Hugging Face at [`openbenchmarks/OB-Company-Lookalikes`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Lookalikes).
 - **Local runs:** The runner reads seed companies from `data/latest-lookalike.json` (gitignored) and writes scored results back under `data/`. Use `--mock` to run the pipeline without API keys (a seed file is still needed).

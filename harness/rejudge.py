@@ -158,8 +158,8 @@ def rejudge_file(
                     },
                 }
             )
-            last_error = f"{run.config_name}: judge failed — {exc}"
-            continue
+            # Same rule as the live runner: one setup without a verdict fails the whole cell.
+            return None, f"{run.config_name}: judge failed — {exc}", new_attempts
 
         new_attempts.append(
             {

@@ -8,8 +8,8 @@ The Agent API (https://docs.seltz.ai/agent/reference) runs asynchronously:
 The input is the seed's authored query with the count stated up front, the same string the
 Parallel Task API receives (`parallel_task.build_input`). The output schema asks for up to K
 companies with name, domain and description, most similar first. It is the schema the Exa Agent
-runs use, so both agents get the same request; it is written out here until an Exa Agent adapter
-shares it. A short list is scored as misses, like any tool that returns fewer than K.
+runs use, so both agents get the same request. A short list is scored as misses, like any tool
+that returns fewer than K.
 
 A run that ends in any status other than `completed` (failed, internal_error, cancelled), or is
 still running after MAX_WAIT_SEC, is a failed cell, not an empty answer.
@@ -35,7 +35,7 @@ from ..models import Candidate, RunResult, Seed, take_top
 from ..spec_runner import _without_duplicates, _without_seed
 from ..tool_specs import load_tool
 from .model_only import normalize_domain
-from .parallel_task import build_input
+from .parallel_task import COMPANY_FIELDS, build_input
 
 BASE_URL = "https://api.seltz.ai/v1"
 DEFAULT_EFFORT = "max"
@@ -49,18 +49,6 @@ CREATE_RETRY_STATUSES = {429, 500, 502, 503, 504}
 CREATE_ATTEMPTS = 6
 CREATE_BACKOFF_SEC = (2, 4, 8, 16, 32)
 ACTIVE_STATUSES = {"pending", "running"}
-
-COMPANY_FIELDS = {
-    "name": {"type": "string", "description": "The company's name."},
-    "domain": {
-        "type": "string",
-        "description": "The company's primary website domain, for example stripe.com. Not a LinkedIn or Crunchbase URL.",
-    },
-    "description": {
-        "type": "string",
-        "description": "One to three sentences on what the company sells and to whom.",
-    },
-}
 
 
 def output_schema(k: int) -> dict[str, Any]:

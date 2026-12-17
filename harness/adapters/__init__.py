@@ -23,6 +23,7 @@ from . import (
     cufinder,
     discolike,
     exa,
+    exa_agent,
     extruct,
     model_only,
     ocean,
@@ -32,6 +33,7 @@ from . import (
     parallel_task_pro,
     predictleads,
     seltz,
+    seltz_agent,
     seltz_companies_base,
     seltz_web_pro,
     zoominfo,
@@ -46,6 +48,7 @@ REGISTRY = {
     parallel.VENDOR_SLUG: parallel,
     predictleads.VENDOR_SLUG: predictleads,
     seltz.VENDOR_SLUG: seltz,
+    seltz_agent.VENDOR_SLUG: seltz_agent,
     seltz_companies_base.VENDOR_SLUG: seltz_companies_base,
     seltz_web_pro.VENDOR_SLUG: seltz_web_pro,
     zoominfo.VENDOR_SLUG: zoominfo,
@@ -53,6 +56,7 @@ REGISTRY = {
     parallel_task.VENDOR_SLUG: parallel_task,
     parallel_task_core.VENDOR_SLUG: parallel_task_core,
     parallel_task_pro.VENDOR_SLUG: parallel_task_pro,
+    exa_agent.VENDOR_SLUG: exa_agent,
     # Model-only baselines: one entry per model (see model_only.MODEL_VENDORS).
     **model_only.RUNNERS,
 }

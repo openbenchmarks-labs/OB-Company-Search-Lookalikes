@@ -32,6 +32,7 @@ Env (required when running live; ignored under --mock):
   PREDICT_LEADS_API_TOKEN + PREDICT_LEADS_API_KEY
   SELTZ_API_KEY
   ANTHROPIC_API_KEY, FIREWORKS_API_KEY          model-only baselines (GPT-5.6 Sol uses the judge's Azure deployment)
+  OPENAI_API_KEY                                model-only GPT-6.3 Astra
 """
 from __future__ import annotations
 

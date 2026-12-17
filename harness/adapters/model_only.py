@@ -190,6 +190,10 @@ def endpoint_url(v: "ModelVendor") -> str:
 
 
 MODEL_VENDORS = (
+    # GPT-6.3 Astra is called on api.openai.com with no reasoning setting, so OpenAI's default applies.
+    ModelVendor("model-only-gpt-6.3-astra", "GPT-6.3 Astra (model only)", "gpt-6.3-astra", "openai",
+                "https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY", usd_per_m=(10.00, 50.00),
+                max_tokens=64_000, describe_concurrency=96),
     ModelVendor("model-only-gpt-5.6-sol", "GPT-5.6 Sol (model only)", "gpt-5.6-sol", "openai",
                 AZURE_NEXTGEN_SENTINEL + "/chat/completions", AZURE_NEXTGEN_KEY_ENV, usd_per_m=(4.00, 20.00)),
     ModelVendor("model-only-claude-opus-5-5", "Claude Opus 5.5 (model only)", "claude-opus-5-5", "anthropic",

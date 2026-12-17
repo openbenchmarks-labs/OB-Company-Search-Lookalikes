@@ -1,10 +1,12 @@
 tool: companyenrich
 name: CompanyEnrich
-# Credits, no fixed USD equivalent: 5 per company returned (5 if none found).
+# 5 credits per company returned (5 if none found), on the Scale plan:
+# $549 / 500,000 credits = $0.001098 a credit, so $0.00549 a company and about
+# $0.55 for 100. Starter ($49 / 5,000) covers only about 10 such searches a month.
 pricing:
   mode: per_result
-  per_result_usd: 0.049
-  source: "https://companyenrich.com/pricing (5 credits per company at $49 / 5,000 credits)"
+  per_result_usd: 0.00549
+  source: "https://companyenrich.com/pricing (5 credits per company, Scale plan: $549 / 500,000 credits)"
 setups:
   # lookalike.weight: -1..1. Higher favors more similar companies, lower favors
   # more established ones. One paid setup, at the API default of 0, like most
